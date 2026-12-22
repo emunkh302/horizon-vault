@@ -20,3 +20,5 @@ web-dist/
 dist-web/
 dist-android/
 .freebuff/
+/android/
+/ios/

@@ -22,6 +22,7 @@
     },
     "android": {
       "package": "com.horizon.vault",
+      "versionCode": 1,
       "allowBackup": false,
       "permissions": [
         "android.permission.POST_NOTIFICATIONS",
@@ -33,7 +34,10 @@
       "blockedPermissions": [
         "android.permission.INTERNET",
         "android.permission.ACCESS_NETWORK_STATE",
-        "android.permission.ACCESS_WIFI_STATE"
+        "android.permission.ACCESS_WIFI_STATE",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.SYSTEM_ALERT_WINDOW"
       ]
     },
     "web": {

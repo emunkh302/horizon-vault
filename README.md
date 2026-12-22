@@ -12,6 +12,25 @@ Every push to `main` runs `.github/workflows/deploy-pages.yml`. The workflow ins
 
 The live page is a browser preview only. It keeps keys and data in memory, writes nothing to browser storage, and loses all preview data on refresh. Do not enter real secrets on the live page.
 
+## Android test APK
+
+Download the test build on an Android phone:
+
+**https://github.com/emunkh302/horizon-vault/releases/download/android-test/horizon-android-test.apk**
+
+- The APK is a standalone release build with the JavaScript bundle inside. It does not need Metro, Expo Go, or an internet connection at runtime.
+- The APK is signed with the standard Android debug key. Use it for testing only. Do not publish it to a store, and do not treat it as a production-signed build.
+- Every push to `main` that changes app code or config runs `.github/workflows/build-android-apk.yml`. The workflow generates the native Android project with `expo prebuild`, runs `./gradlew assembleRelease`, uploads an Actions artifact, and replaces the APK in the rolling `android-test` prerelease. You can also start it by hand with `gh workflow run build-android-apk.yml`.
+- No Expo account, Apple account, or signing key is needed for this test APK.
+- To publish a production build later, create your own upload keystore (or use EAS Build with an Expo account) and sign the release with that key. Keep the keystore and its passwords safe: Android needs the same key for every future update.
+
+Install steps on the phone:
+
+1. Open the APK link in the phone browser.
+2. When Android asks, allow the browser to install unknown apps.
+3. Open the downloaded APK and tap Install. Android may warn that the app is from an unknown developer; that is expected for a test-signed build.
+4. Open Horizon, create a vault, and allow notifications. On Android 12 and newer, also allow Alarms and reminders when Horizon asks, so reminders can fire at the exact time.
+
 ## Quick start
 
 Requirements: Node 22.13+ or 24 LTS (Expo SDK 58), plus Android Studio or Xcode for native builds. The project was developed with Bun; npm works too.
@@ -19,8 +38,8 @@ Requirements: Node 22.13+ or 24 LTS (Expo SDK 58), plus Android Studio or Xcode 
 ```bash
 bun install            # or: npm install
 bun run start          # Expo dev server
-bun run android        # open on an Android device/emulator
-bun run ios            # open on an iOS simulator/device (macOS)
+bun run android        # native debug build on an Android device/emulator (needs Android Studio + JDK 17)
+bun run ios            # native debug build on an iOS simulator/device (macOS, needs Xcode)
 bun run web            # browser preview at http://localhost:8081
 ```
 
@@ -33,7 +52,7 @@ bun run export:web     # static web export to dist-web/
 bun run export:android # Android JS bundle to dist-android/ (not an APK)
 ```
 
-For native security checks, use a development build (`npx expo run:android`, `npx expo run:ios`, or an EAS development build). Expo Go is enough for quick UI work, but it does not represent the final native manifest or signing setup. No app has been built or signed for a store.
+For native security checks, use the Android test APK or a development build (`bun run android`, `bun run ios`, or an EAS development build). Expo Go is enough for quick UI work, but it does not represent the final native manifest or signing setup. `android/` and `ios/` are generated native folders; they are ignored by git and recreated by `expo prebuild`. No app has been signed for a store.
 
 ## Folder structure
 
@@ -172,4 +191,5 @@ Not verified here:
 
 - No native iOS or Android runtime was launched. Biometrics, OS secure storage, SQLite on disk, real notification delivery/repetition/actions, exact alarms, `FLAG_SECURE`, the iOS app-switcher blur, the native share sheet, file picking, and actual native clipboard clearing are implemented and bundle cleanly but were not exercised on a device or emulator.
 - The web clipboard test confirmed the copy banner, countdown, and its expiry; it did not read back the OS clipboard to confirm the empty-string write. Native clipboard clearing also needs device verification.
-- No independent security audit, penetration test, or release-signed build has been done.
+- The Android test APK is built in GitHub Actions but has not been installed or run on a physical device by the developer. Device checks still needed: reminder delivery, repeated nagging, snooze and done actions, exact alarms, biometric unlock, SQLite persistence, clipboard clearing, backup share sheet, and screen-capture blocking.
+- No independent security audit, penetration test, or store-signed release build has been done.
