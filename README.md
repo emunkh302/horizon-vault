@@ -8,7 +8,7 @@ Horizon is a local-first, zero-knowledge reminder and password vault for iOS, An
 
 ## Live GitHub Pages preview
 
-Every push to `main` runs `.github/workflows/deploy-pages.yml`. The workflow installs dependencies, checks types, runs the tests, exports the static web build to `dist-web`, and deploys it to GitHub Pages. The web base path is `/horizon-vault`, set by `experiments.baseUrl` in `app.json`.
+Every push to `main` runs `.github/workflows/deploy-pages.yml`. The workflow installs dependencies, checks types, runs the tests, exports the static web build to `dist-web`, copies the latest Android test APK into the site, and deploys it to GitHub Pages. The web base path is `/horizon-vault`, set by `experiments.baseUrl` in `app.json`. The workflow also runs after each Android test APK build, so the APK link on the Pages site gets the newest build.
 
 The live page is a browser preview only. It keeps keys and data in memory, writes nothing to browser storage, and loses all preview data on refresh. Do not enter real secrets on the live page.
 
@@ -16,7 +16,11 @@ The live page is a browser preview only. It keeps keys and data in memory, write
 
 Download the test build on an Android phone:
 
-**https://github.com/emunkh302/horizon-vault/releases/download/android-test/horizon-android-test.apk**
+**https://emunkh302.github.io/horizon-vault/horizon-android-test.apk**
+
+Backup link: https://github.com/emunkh302/horizon-vault/releases/tag/android-test
+
+The APK is served from the same GitHub Pages site as the web preview. The Pages workflow copies the latest APK from the rolling `android-test` release into the site after each successful Android build, so the link above stays stable and does not redirect to another domain.
 
 - The APK is a standalone release build with the JavaScript bundle inside. It does not need Metro, Expo Go, or an internet connection at runtime.
 - The APK is signed with the standard Android debug key. Use it for testing only. Do not publish it to a store, and do not treat it as a production-signed build.

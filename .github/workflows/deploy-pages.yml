@@ -3,6 +3,9 @@ name: Deploy web app to GitHub Pages
 on:
   push:
     branches: [main]
+  workflow_run:
+    workflows: ["Build Android test APK"]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -42,6 +45,12 @@ jobs:
 
       - name: Build static web app
         run: bun run export:web
+
+      - name: Include Android test APK
+        run: |
+          curl -fL --retry 3 --retry-delay 5 \
+            -o dist-web/horizon-android-test.apk \
+            "https://github.com/${{ github.repository }}/releases/download/android-test/horizon-android-test.apk"
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
