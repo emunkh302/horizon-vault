@@ -7,6 +7,7 @@ import type {
 } from '../types/models';
 import { DEFAULT_SETTINGS } from '../types/models';
 import { sanitizeSettings } from '../core/backup';
+import { normalizeTask } from '../core/taskSchedule';
 import {
   type ChildStoredRow,
   type EncryptedDatabase,
@@ -84,7 +85,7 @@ export class VaultRepository {
 
     const tasks: Task[] = [];
     for (const row of taskRows) {
-      tasks.push(await this.decrypt<Task>(row.ciphertext, aad.task(row.id)));
+      tasks.push(normalizeTask(await this.decrypt<Task>(row.ciphertext, aad.task(row.id))));
     }
 
     const checklistItems: ChecklistItem[] = [];

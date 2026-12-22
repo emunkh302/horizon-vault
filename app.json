@@ -71,6 +71,7 @@
           "enableRemoteNotifications": false,
           "enableBackgroundRemoteNotifications": false,
           "defaultChannel": "horizon-reminders",
+          "sounds": ["./assets/sounds/siren.wav"],
           "color": "#0D9488"
         }
       ]

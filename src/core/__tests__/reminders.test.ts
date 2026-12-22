@@ -6,15 +6,17 @@ import {
   ACTION_SNOOZE_TOMORROW,
   CATEGORY_DATE_ACTIONS,
   CATEGORY_TASK_ACTIONS,
+  CHANNEL_CRITICAL,
   CHANNEL_HIGH,
   CHANNEL_STANDARD,
+  CRITICAL_SOUND,
   MASKED_BODY,
   actionFromResponse,
   buildNotificationPlan,
   snoozeUntil,
   taskIdFromNotificationData,
 } from '../reminders';
-import type { Category, Priority, Settings, Task } from '../../types/models';
+import type { Category, Priority, Settings, Task, TaskStep } from '../../types/models';
 
 function at(year: number, monthIndex: number, day: number, hour = 9, minute = 0): string {
   return new Date(year, monthIndex, day, hour, minute, 0, 0).toISOString();
@@ -30,6 +32,9 @@ function makeTask(overrides: Partial<Task> = {}): Task {
     priority: 'medium' as Priority,
     category: 'personal' as Category,
     recurrence: { type: 'none' },
+    remindBeforeMinutes: 0,
+    keepAlerting: overrides.priority === 'high',
+    steps: [],
     vaultItemId: null,
     seriesId: null,
     createdAt: stamp,
@@ -136,45 +141,52 @@ describe('single reminders for Medium and Low priority', () => {
 });
 
 describe('repeating High-priority nagging', () => {
-  test('starts at the due time lock and repeats at the configured interval', () => {
-    const task = makeTask({ id: 'h1', priority: 'high', dueAt: at(2026, 5, 2, 9, 30) });
-    const plan = buildNotificationPlan([task], SETTINGS, NOW);
+  test('starts at due time with the critical channel and escalates after due', () => {
+    const due = new Date(at(2026, 5, 2, 9, 30));
+    const task = makeTask({ id: 'h1', priority: 'high', dueAt: due.toISOString() });
+    const plan = buildNotificationPlan([task], SETTINGS, NOW, { perTaskNagCap: 6 });
     const nags = plan.filter((item) => item.kind === 'nag');
 
-    expect(nags).toHaveLength(48);
-    expect(nags[0]!.triggerAt).toBe(new Date(at(2026, 5, 2, 9, 30)).getTime());
-    expect(nags[1]!.triggerAt - nags[0]!.triggerAt).toBe(2 * 3_600_000);
-    expect(nags[2]!.triggerAt - nags[1]!.triggerAt).toBe(2 * 3_600_000);
-    expect(new Set(plan.map((item) => item.identifier)).size).toBe(plan.length);
-
-    for (const nag of nags) {
-      expect(nag).toMatchObject({
-        taskId: 'h1',
-        kind: 'nag',
-        title: 'High-priority reminder due',
-        body: MASKED_BODY,
-        channelId: CHANNEL_HIGH,
-        categoryIdentifier: CATEGORY_TASK_ACTIONS,
-        androidPriority: 'high',
-      });
-    }
-  });
-
-  test('uses the user-configured interval', () => {
-    const task = makeTask({ id: 'h2', priority: 'high', dueAt: at(2026, 5, 2, 9, 0) });
-    const plan = buildNotificationPlan([task], { ...SETTINGS, nagIntervalMinutes: 30 }, NOW, {
-      perTaskNagCap: 5,
+    expect(nags).toHaveLength(6);
+    expect(nags[0]!.triggerAt).toBe(due.getTime());
+    expect(nags[0]).toMatchObject({
+      taskId: 'h1',
+      kind: 'nag',
+      title: 'Reminder due now',
+      body: MASKED_BODY,
+      channelId: CHANNEL_CRITICAL,
+      sound: CRITICAL_SOUND,
+      categoryIdentifier: CATEGORY_TASK_ACTIONS,
+      androidPriority: 'high',
     });
-    expect(plan).toHaveLength(5);
-    expect(plan[1]!.triggerAt - plan[0]!.triggerAt).toBe(30 * 60_000);
+    const gaps = nags.slice(1).map((item, index) => item.triggerAt - nags[index]!.triggerAt);
+    expect(gaps).toEqual([15, 15, 15, 30, 30].map((minutes) => minutes * 60_000));
+    expect(nags[1]!.title).toBe('Overdue reminder');
+    expect(new Set(plan.map((item) => item.identifier)).size).toBe(plan.length);
   });
 
-  test('an overdue High task starts nagging soon after reminders are rebuilt', () => {
+  test('alerts slow down after the early overdue stages and use the configured interval', () => {
+    const task = makeTask({ id: 'h2', priority: 'high', dueAt: at(2026, 5, 2, 9, 0) });
+    const fast = buildNotificationPlan([task], { ...SETTINGS, nagIntervalMinutes: 30 }, NOW, {
+      perTaskNagCap: 26,
+    }).filter((item) => item.kind === 'nag');
+    expect(fast).toHaveLength(26);
+    expect(fast[23]!.triggerAt - fast[22]!.triggerAt).toBe(30 * 60_000);
+
+    const slow = buildNotificationPlan([task], { ...SETTINGS, nagIntervalMinutes: 240 }, NOW, {
+      perTaskNagCap: 26,
+    }).filter((item) => item.kind === 'nag');
+    expect(slow[23]!.triggerAt - slow[22]!.triggerAt).toBe(240 * 60_000);
+  });
+
+  test('an overdue High task starts alerting soon after reminders are rebuilt', () => {
     const overdue = makeTask({ id: 'h3', priority: 'high', dueAt: at(2026, 4, 20, 9) });
     const plan = buildNotificationPlan([overdue], SETTINGS, NOW, { perTaskNagCap: 3 });
     expect(plan).toHaveLength(3);
     expect(plan[0]!.triggerAt).toBe(NOW.getTime() + 60_000);
-    expect(plan[1]!.triggerAt - plan[0]!.triggerAt).toBe(2 * 3_600_000);
+    expect(plan[0]!.channelId).toBe(CHANNEL_CRITICAL);
+    expect(plan[0]!.sound).toBe(CRITICAL_SOUND);
+    expect(plan[1]!.triggerAt - plan[0]!.triggerAt).toBe(15 * 60_000);
   });
 
   test('completed High tasks produce no reminders', () => {
@@ -224,6 +236,127 @@ describe('repeating High-priority nagging', () => {
       { maxNotifications: 4, perTaskNagCap: 48 },
     );
     expect(solo).toHaveLength(4);
+  });
+});
+
+describe('early and escalating alerts', () => {
+  test('a bill with a 3-day lead starts early reminders, then a critical due alert', () => {
+    const now = new Date(2026, 4, 27, 8, 0, 0, 0); // May 27, 8:00
+    const task = makeTask({
+      id: 'rent',
+      title: 'Pay rent',
+      priority: 'high',
+      category: 'bills',
+      dueAt: new Date(2026, 4, 31, 9).toISOString(),
+      remindBeforeMinutes: 4320,
+      keepAlerting: true,
+    });
+    const plan = buildNotificationPlan([task], SETTINGS, now, { perTaskNagCap: 20 });
+    const advances = plan.filter((item) => item.kind === 'advance');
+    expect(advances.length).toBe(9);
+    expect(advances[0]!.identifier).toBe('hz_rent_adv_4320');
+    expect(advances[0]!.triggerAt).toBe(new Date(2026, 4, 28, 9, 0).getTime());
+    expect(
+      advances.every(
+        (item) =>
+          item.channelId === CHANNEL_HIGH &&
+          item.title === 'Upcoming reminder' &&
+          item.body === MASKED_BODY,
+      ),
+    ).toBe(true);
+
+    const nags = plan.filter((item) => item.kind === 'nag');
+    expect(nags[0]).toMatchObject({
+      triggerAt: new Date(2026, 4, 31, 9, 0).getTime(),
+      title: 'Reminder due now',
+      channelId: CHANNEL_CRITICAL,
+      sound: CRITICAL_SOUND,
+    });
+    expect(nags[1]!.triggerAt - nags[0]!.triggerAt).toBe(15 * 60_000);
+  });
+
+  test('a 2-hour lead task alerts at 2h, 1h, 30m, 15m, and due time', () => {
+    const pickup = makeTask({
+      id: 'pickup',
+      title: 'Pick up child from school early',
+      priority: 'high',
+      dueAt: at(2026, 5, 2, 14),
+      remindBeforeMinutes: 120,
+      keepAlerting: true,
+    });
+    const plan = buildNotificationPlan([pickup], SETTINGS, NOW, { perTaskNagCap: 10 });
+    const due = new Date(at(2026, 5, 2, 14)).getTime();
+    const advances = plan.filter((item) => item.kind === 'advance');
+    expect(advances.map((item) => item.triggerAt)).toEqual(
+      [120, 60, 30, 15].map((minutes) => due - minutes * 60_000),
+    );
+    const nags = plan.filter((item) => item.kind === 'nag');
+    expect(nags[0]!.triggerAt).toBe(due);
+    expect(nags[0]!.channelId).toBe(CHANNEL_CRITICAL);
+  });
+
+  test('a single-alert task gets one advance alert and one due alert', () => {
+    const task = makeTask({
+      id: 'm-lead',
+      priority: 'medium',
+      dueAt: at(2026, 5, 2, 9),
+      remindBeforeMinutes: 120,
+      keepAlerting: false,
+    });
+    const plan = buildNotificationPlan([task], SETTINGS, NOW);
+    expect(plan.map((item) => ({ kind: item.kind, channel: item.channelId }))).toEqual([
+      { kind: 'advance', channel: CHANNEL_STANDARD },
+      { kind: 'reminder', channel: CHANNEL_STANDARD },
+    ]);
+  });
+});
+
+describe('timed routine steps', () => {
+  const routineSteps: TaskStep[] = [
+    { id: 'step-1', text: 'Take dose 1', waitMinutes: 15, completedAt: null },
+    { id: 'step-2', text: 'Take dose 2', waitMinutes: 15, completedAt: null },
+    { id: 'step-3', text: 'Take dose 3', waitMinutes: 0, completedAt: null },
+  ];
+
+  test('step alerts use the next step time and skip general early reminders', () => {
+    const task = makeTask({
+      id: 'pills',
+      title: 'Take pills',
+      priority: 'high',
+      dueAt: at(2026, 5, 2, 8),
+      remindBeforeMinutes: 120,
+      keepAlerting: true,
+      steps: routineSteps.map((step) => ({ ...step })),
+    });
+    const plan = buildNotificationPlan([task], SETTINGS, NOW, { perTaskNagCap: 4 });
+    expect(plan.some((item) => item.kind === 'advance')).toBe(false);
+    const nags = plan.filter((item) => item.kind === 'nag');
+    expect(nags).toHaveLength(4);
+    expect(nags[0]).toMatchObject({
+      triggerAt: new Date(at(2026, 5, 2, 8)).getTime(),
+      title: 'Routine step due',
+      channelId: CHANNEL_CRITICAL,
+      sound: CRITICAL_SOUND,
+    });
+    expect(nags[1]!.triggerAt - nags[0]!.triggerAt).toBe(15 * 60_000);
+    expect(nags[1]!.title).toBe('Routine step overdue');
+  });
+
+  test('after step 1 is marked done, the next alert moves to step 2 after the wait', () => {
+    const now = new Date(2026, 4, 2, 8, 5, 0, 0); // May 2, 8:05
+    const steps = routineSteps.map((step) => ({ ...step }));
+    steps[0]!.completedAt = new Date(2026, 4, 2, 8, 4, 0, 0).toISOString();
+    const task = makeTask({
+      id: 'pills-next',
+      title: 'Take pills',
+      priority: 'high',
+      dueAt: at(2026, 4, 2, 8),
+      keepAlerting: true,
+      steps,
+    });
+    const plan = buildNotificationPlan([task], SETTINGS, now, { perTaskNagCap: 2 });
+    expect(plan[0]!.triggerAt).toBe(new Date(2026, 4, 2, 8, 19, 0, 0).getTime());
+    expect(plan[0]!.kind).toBe('nag');
   });
 });
 

@@ -47,6 +47,7 @@ export function DashboardScreen({ onAddTask, onEditTask }: DashboardScreenProps)
     tasks,
     checklistItems,
     completeTask,
+    completeStep,
     toggleChecklistItem,
     lock,
     showToast,
@@ -350,6 +351,11 @@ export function DashboardScreen({ onAddTask, onEditTask }: DashboardScreenProps)
                     onComplete={() => {
                       void completeTask(task.id).catch(() =>
                         showToast('Could not complete that todo.', 'danger'),
+                      );
+                    }}
+                    onCompleteStep={(stepId) => {
+                      void completeStep(task.id, stepId).catch(() =>
+                        showToast('Could not update that step.', 'danger'),
                       );
                     }}
                     onToggleItem={(itemId) => {

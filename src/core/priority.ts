@@ -36,6 +36,12 @@ const FINANCIAL_KEYWORDS: { keyword: string; category: Category }[] = [
   { keyword: 'passport', category: 'personal' },
   { keyword: 'visa', category: 'personal' },
   { keyword: 'medical', category: 'personal' },
+  { keyword: 'pick up', category: 'personal' },
+  { keyword: 'pickup', category: 'personal' },
+  { keyword: 'medicine', category: 'personal' },
+  { keyword: 'medication', category: 'personal' },
+  { keyword: 'pill', category: 'personal' },
+  { keyword: 'dose', category: 'personal' },
 ];
 
 const MILESTONE_KEYWORDS = ['birthday', 'anniversary', 'wedding'];

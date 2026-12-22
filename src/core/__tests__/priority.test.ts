@@ -41,6 +41,24 @@ describe('smart priority detection', () => {
     });
   });
 
+  test('pickup and medicine terms are high priority in Personal', () => {
+    expect(detectPriority('Pick up child from school early')).toMatchObject({
+      priority: 'high',
+      category: 'personal',
+      matchedKeyword: 'pick up',
+    });
+    expect(detectPriority('Take pills')).toMatchObject({
+      priority: 'high',
+      category: 'personal',
+      matchedKeyword: 'pill',
+    });
+    expect(detectPriority('Morning dose')).toMatchObject({
+      priority: 'high',
+      category: 'personal',
+      matchedKeyword: 'dose',
+    });
+  });
+
   test('milestones are high priority in Birthdays & Anniversaries', () => {
     expect(detectPriority("Mom's birthday")).toMatchObject({
       priority: 'high',

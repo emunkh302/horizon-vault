@@ -74,7 +74,8 @@ For native security checks, use the Android test APK or a development build (`bu
     │   ├── priority.ts          On-device keyword priority and category detection
     │   ├── recurrence.ts        Repeating date engine with EOM/leap-year anchors
     │   ├── horizons.ts          Overdue/Today/Soon/Week/Month/Year/Later/Someday sorting
-    │   ├── reminders.ts         Notification plan, snooze math, masking, budget caps
+    │   ├── reminders.ts         Notification plan, early/overdue escalation, snooze math, masking, budget caps
+    │   ├── taskSchedule.ts      Early-reminder defaults, routine steps, next-action timing
     │   ├── dates.ts             Local date/time helpers
     │   ├── encoding.ts          UTF-8, base64, hex, constant-time compare
     │   ├── pin.ts               PIN validation and strength hints
@@ -104,27 +105,32 @@ For native security checks, use the Android test APK or a development build (`bu
 - **Time-horizon sections:** Overdue is pinned first and highlighted; then Today, Soon (next 3 days), This Week (through Sunday), This Month, This Year, and Someday. Dates in later years go to a **Later** bucket so they do not disappear.
 - **Sorting:** Overdue first, then High > Medium > Low, then the soonest due time; undated tasks sort after dated ones with the same priority.
 - **Filters:** Priority (High/Medium/Low), category (Bills & Finance, Birthdays & Anniversaries, Personal, Checklists, Vault), and text search over titles and notes.
-- **Tasks:** title, notes, due date/time (or none), priority, category, repeat rule, checklist items, optional vault link. Recurring tasks spawn their next occurrence on completion; completed tasks stay encrypted but leave the dashboard.
+- **Tasks:** title, notes, due date/time (or none), priority, category, repeat rule, early-reminder lead time, keep-alerting switch, optional routine steps, checklist items, and an optional vault link. Recurring tasks spawn their next occurrence on completion; completed tasks stay encrypted but leave the dashboard.
+- **Early and escalating alerts:** dated tasks get an early reminder (bills and rent default to 3 days early; other tasks default to 2 hours early). With **Keep alerting until done** on, alerts repeat closer to the due time, become critical at the due time, and repeat on the siren channel after it is overdue until the task is marked done. High-priority tasks turn this on by default.
+- **Routine steps:** add ordered steps with a wait after each non-last step (for example, three medicine doses with 15-minute waits). Steps must be marked done in order; each step alerts on the critical channel until marked done; the todo cannot be completed early, and completing the last step finishes it and resets the steps for the next daily occurrence.
 - **Smart priority:** on-device keyword matching while typing the title. It suggests priority and category and shows the matched keyword. Manual priority/category changes are never overwritten by later suggestions.
   - High + Bills & Finance: `credit card`, `loan`, `mortgage`, `rent`, `tax`, `bill`, `insurance`, `payment`, `due`, `deadline`
-  - High + Personal: `passport`, `visa`, `medical`
+  - High + Personal: `passport`, `visa`, `medical`, `pick up`, `pickup`, `medicine`, `medication`, `pill`, `dose`
   - High + Birthdays & Anniversaries: `birthday`, `anniversary`, `wedding`
   - Medium + Personal: `appointment`, `renewal`, `grocery`, `order`, `meeting`, `call`
   - Default: Low + Personal
 - **Recurrence:** daily, weekly, bi-weekly, monthly, yearly, and custom intervals in days/weeks/months/years. Monthly and yearly rules keep an anchor day/month, so Jan 31 becomes Feb 28 and returns to Mar 31; Feb 29 becomes Feb 28 and returns on the next leap year. Completing early advances from the due date; completing late skips missed occurrences.
 - **Vault:** service/title, username, password masked by default, URL, notes, and an optional link to an active reminder. Copying a password shows a 30-second countdown and clears the clipboard afterward. Passwords are hidden again on lock.
 - **Backups:** export and restore through a passphrase-encrypted `.horizonbackup` file; restore validates the snapshot and asks for confirmation before replacing data.
-- **Settings:** auto-lock timeout (immediate, 30 s, 1 min, 5 min), local notification switch, exact-alarm prompt on Android, nag interval (30 min, 1 hour, 2 hours, 4 hours), biometric toggle when available, theme (System/Light/Dark), change master PIN, lock now, backup export/restore.
+- **Settings:** auto-lock timeout (immediate, 30 s, 1 min, 5 min), local notification switch, exact-alarm prompt on Android, slow overdue interval (30 min, 1 hour, 2 hours, 4 hours), biometric toggle when available, theme (System/Light/Dark), change master PIN, lock now, backup export/restore.
 
 ## Notifications
 
-All reminders are local notifications. Visible text is always masked: titles are generic ("High-priority reminder due", "Reminder due", "Upcoming reminder") and the body is always "Unlock Horizon to view details." Task titles, notes, amounts, service names, and passwords never appear in a notification.
+All reminders are local notifications. Visible text is always masked: titles are generic ("Upcoming reminder", "Reminder due now", "Overdue reminder", "Routine step due", "Routine step overdue", "Reminder due") and the body is always "Unlock Horizon to view details." Task titles, notes, amounts, step names, service names, and passwords never appear in a notification.
 
-- **High priority:** starts at the due time and repeats at the configured interval. An already-overdue High task starts nagging 1 minute after reminders are rebuilt. Completing or snoozing a task rebuilds the whole plan and removes stale alerts.
-- **Birthdays & Anniversaries:** advance alerts at 7 days before and 1 day before (already-past slots are skipped), plus the day-of alert. A High-priority date event gets advance alerts plus the repeating day-of nags.
-- **Medium / Low priority:** one alert at the due time, or at the snooze time.
-- **Actions:** `Snooze 1h`, `Snooze tomorrow` (next calendar day at 09:00 local), and `Mark done`. All actions set `opensAppToForeground: true`. Because the database key is not available while locked, the action is queued and applied after the next successful unlock.
-- **Limits:** the planner respects the OS pending-notification budget (64 on iOS, 160 elsewhere), caps repeating alerts at 48 per task within a 7-day window, and shares the remaining budget fairly across High-priority tasks. Local notifications are rebuilt on changes, unlock, and app open. If a device stays unopened past the scheduled window, nagging stops until the next rebuild. Android exact alarms require the system permission; battery optimization can still delay alerts on some devices.
+- **Early reminders:** each dated task stores an early-reminder lead time. New bills and rent default to 3 days early; other tasks default to 2 hours early. Choices are at due time, 15 min, 1 hour, 2 hours, 1 day, or 3 days early. A single-alert task gets one advance alert at that lead time and one at the due time (if those times are still in the future).
+- **Keep alerting until done:** on by default for High-priority tasks and always on for routine steps. Early alerts start at the lead time, then repeat closer to the due time at 2 days, 1 day, 12 hours, 6 hours, 2 hours, 1 hour, 30 minutes, and 15 minutes before due (only anchors allowed by the lead time are used). At the due time the critical channel starts. After due, alerts use 15-minute, 30-minute, 1-hour, 2-hour, 4-hour, 8-hour, and 12-hour stages, then repeat at the slow overdue interval from Settings. An already-overdue task alerts 1 minute after reminders are rebuilt. Marking it done or snoozing cancels stale alerts.
+- **Critical siren:** due, overdue, and routine-step alerts use Android channel `horizon-critical` (max importance, short custom `siren.wav`; vibration enabled) and the iOS custom sound `siren.wav`. Pre-due alerts use the high-priority channel with the default sound. The critical channel and siren need the new Android APK; the sound plays on each alert (it is not a continuous alarm service).
+- **Routine steps:** step 1 is due at the task due time. After a step is marked done, the next step becomes due after that step's wait (for example, 15 minutes). Each step keeps alerting on the critical channel until marked done. The todo has no one-tap complete button while steps remain; finishing the last step completes it. A daily (or other recurring) routine spawns its next occurrence with all steps reset.
+- **Birthdays & Anniversaries:** advance alerts at 7 days before and 1 day before (already-past slots are skipped), plus the day-of alert. A High-priority date event gets those advance alerts plus repeating day-of alerts on the high-priority channel with the default sound.
+- **Medium / Low priority:** one due alert (plus one early alert if set), or one alert at the snooze time, unless **Keep alerting until done** is turned on for that task.
+- **Actions:** `Snooze 1h`, `Snooze tomorrow` (next calendar day at 09:00 local), and `Mark done`. All actions open the app. Because the database key is not available while locked, the action is queued and applied after the next successful unlock. On a routine, `Mark done` marks the current step.
+- **Limits:** the planner respects the OS pending-notification budget (64 on iOS, 160 on Android/other), caps persistent alerts at 96 per task across a 7-day window, and shares the remaining budget fairly across tasks. Local notifications are rebuilt on changes, unlock, and app open. If a device stays unopened past the scheduled window, alerts stop until the next rebuild. Android exact alarms need the system permission, and battery optimization can still delay or block alerts on some devices. Constant alarm tones are limited by Android and iOS notification rules.
 
 ## Security model
 
@@ -155,7 +161,7 @@ All reminders are local notifications. Visible text is always masked: titles are
 ### Local-only and permissions
 
 - No cloud services, Firebase, analytics, crash reporting, advertising IDs, or remote API calls are included.
-- `app.json` blocks `android.permission.INTERNET`, `ACCESS_NETWORK_STATE`, and `ACCESS_WIFI_STATE`. Requested Android permissions are limited to notifications, exact alarms, boot reschedule for notifications, biometrics, and vibration. iOS asks only for Face ID usage. Expo updates are disabled. Verify the merged manifest after `expo prebuild` on your toolchain.
+- `app.json` blocks `android.permission.INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE`, `READ_EXTERNAL_STORAGE`, `WRITE_EXTERNAL_STORAGE`, and `SYSTEM_ALERT_WINDOW`. Requested Android permissions are limited to notifications, exact alarms, boot reschedule for notifications, biometrics (with the legacy fingerprint permission for older Android), and vibration. iOS asks only for Face ID usage. Expo updates are disabled. Verify the merged manifest after `expo prebuild` on your toolchain.
 - `expo-notifications` is configured with `enableRemoteNotifications: false` and `enableBackgroundRemoteNotifications: false`; only local scheduling is used.
 
 ### Encrypted backups
@@ -176,7 +182,8 @@ The web build is a UI preview, not the security target:
 
 ## Data models
 
-- **Task:** `id`, `title`, `notes`, `dueAt`, `priority`, `category`, `recurrence`, `vaultItemId`, `seriesId`, `createdAt`, `updatedAt`, `completedAt`, `snoozedUntil`.
+- **Task:** `id`, `title`, `notes`, `dueAt`, `priority`, `category`, `recurrence`, `remindBeforeMinutes`, `keepAlerting`, `steps`, `vaultItemId`, `seriesId`, `createdAt`, `updatedAt`, `completedAt`, `snoozedUntil`.
+- **TaskStep:** `id`, `text`, `waitMinutes` (wait after this step before the next one), and `completedAt` (null until marked done). Stored inside the encrypted task record.
 - **ChecklistItem:** `id`, `taskId`, `text`, `done`, `position`, timestamps.
 - **VaultItem:** `id`, `title`, `username`, `password`, `url`, `notes`, `linkedTaskId`, timestamps.
 - **Settings:** `autoLockSeconds`, `nagIntervalMinutes`, `biometricEnabled`, `notificationsEnabled`, `theme`.
@@ -187,13 +194,13 @@ The web build is a UI preview, not the security target:
 Verified by running in this workspace:
 
 - `tsc --noEmit` passes.
-- `bun test`: 58 tests pass across priority detection and PIN rules, recurrence edge cases, horizon classification/sorting/filtering, notification privacy/nagging/budget/snooze, encoding, and backup parsing/validation.
+- `bun test`: 71 tests pass across priority detection and PIN rules, recurrence edge cases, horizon classification/sorting/filtering, early/overdue escalation, routine-step timing, notification privacy/budget/snooze, encoding, and backup parsing/validation.
 - `expo export --platform web` and `expo export --platform android` complete. `expo config --type public` resolves the config.
-- Browser preview flows were exercised: first-run setup, PIN confirmation, dashboard, smart suggestion, date/time picker, repeat picker, checklist item, task creation, recurring task completion spawning the next occurrence, filters, vault create/reveal/copy countdown, 30-second banner expiry, theme switch, encrypted backup export (inspected: PBKDF2 310,000, salt present, AES-256-GCM ciphertext, no plaintext task/vault strings), encrypted restore round-trip, wrong-PIN error, lock/unlock, and item persistence across lock/unlock.
+- Browser preview flows were exercised: first-run setup, PIN confirmation, dashboard, smart suggestion with automatic High priority / 3-days-early defaults, date/time picker, repeat picker, checklist item, task creation, routine with three steps and 15-minute waits, validation for missing step times and labels, step completion in order with wait toast, last step completing and spawning the next daily occurrence with fresh steps, filters, vault create/reveal/copy countdown, 30-second banner expiry, theme switch, encrypted backup export, encrypted restore round-trip, wrong-PIN error, lock/unlock, and item persistence across lock/unlock.
 
 Not verified here:
 
 - No native iOS or Android runtime was launched. Biometrics, OS secure storage, SQLite on disk, real notification delivery/repetition/actions, exact alarms, `FLAG_SECURE`, the iOS app-switcher blur, the native share sheet, file picking, and actual native clipboard clearing are implemented and bundle cleanly but were not exercised on a device or emulator.
 - The web clipboard test confirmed the copy banner, countdown, and its expiry; it did not read back the OS clipboard to confirm the empty-string write. Native clipboard clearing also needs device verification.
-- The Android test APK is built in GitHub Actions but has not been installed or run on a physical device by the developer. Device checks still needed: reminder delivery, repeated nagging, snooze and done actions, exact alarms, biometric unlock, SQLite persistence, clipboard clearing, backup share sheet, and screen-capture blocking.
+- The Android test APK is built in GitHub Actions but has not been installed or run on a physical device by the developer. Device checks still needed: early and escalating reminder delivery, the custom siren channel sound, routine step alerts after each wait, snooze and done actions, exact alarms, biometric unlock, SQLite persistence, clipboard clearing, backup share sheet, and screen-capture blocking.
 - No independent security audit, penetration test, or store-signed release build has been done.

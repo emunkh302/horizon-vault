@@ -7,6 +7,8 @@ import {
   ACTION_SNOOZE_TOMORROW,
   CATEGORY_DATE_ACTIONS,
   CATEGORY_TASK_ACTIONS,
+  CHANNEL_CRITICAL,
+  CRITICAL_SOUND,
   buildNotificationPlan,
 } from '../core/reminders';
 import type { Settings, Task } from '../types/models';
@@ -90,6 +92,17 @@ export async function ensureNotificationSetup(): Promise<void> {
   if (!setupPromise) {
     setupPromise = (async () => {
       if (Platform.OS === 'android') {
+        await Notifications.setNotificationChannelAsync(CHANNEL_CRITICAL, {
+          name: 'Critical overdue alarms',
+          description: 'Siren alerts for overdue and time-critical reminders until marked done.',
+          importance: Notifications.AndroidImportance.MAX,
+          sound: CRITICAL_SOUND,
+          enableVibrate: true,
+          vibrationPattern: [0, 500, 300, 500, 300, 800, 300, 800],
+          lightColor: '#EF4444',
+          lockscreenVisibility: Notifications.AndroidNotificationVisibility.PRIVATE,
+          showBadge: false,
+        });
         await Notifications.setNotificationChannelAsync('horizon-high', {
           name: 'High-priority reminders',
           description: 'Repeating alerts for urgent tasks until they are done or snoozed.',
@@ -188,7 +201,7 @@ export async function reconcileNotifications(tasks: Task[], settings: Settings):
           body: item.body,
           // Only an opaque id and non-sensitive routing data go in payload.
           data: { horizon: true, taskId: item.taskId, kind: item.kind },
-          sound: 'default',
+          sound: item.sound,
           categoryIdentifier: item.categoryIdentifier,
           color: '#14B8A6',
           autoDismiss: true,

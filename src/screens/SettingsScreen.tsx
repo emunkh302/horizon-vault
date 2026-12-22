@@ -304,10 +304,11 @@ export function SettingsScreen() {
 
           <View style={styles.block}>
             <Text style={[styles.subLabel, { color: c.textSecondary }]}>
-              HIGH-PRIORITY NAG INTERVAL
+              SLOW OVERDUE INTERVAL
             </Text>
             <Text style={[styles.rowDesc, { color: c.textSecondary, marginBottom: 10 }]}>
-              High-priority tasks remind you at this interval until you complete or snooze them.
+              Overdue alerts start fast. After the first hours, they repeat at this interval until
+              you mark the task done or snooze it.
             </Text>
             <View style={styles.chipRow}>
               {NAG_INTERVAL_OPTIONS.map((option) => (

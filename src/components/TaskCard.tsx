@@ -15,9 +15,16 @@ import {
   type LucideIcon,
 } from 'lucide-react-native';
 
-import { formatDueLabel, formatTime, parseDate } from '../core/dates';
+import { formatDueLabel, formatTime, MS_MINUTE, parseDate } from '../core/dates';
 import { describeRecurrence } from '../core/recurrence';
 import { isTaskOverdue } from '../core/horizons';
+import {
+  describeLeadMinutes,
+  formatWaitMinutes,
+  getNextActionDue,
+  getTaskSteps,
+  nextIncompleteStepIndex,
+} from '../core/taskSchedule';
 import {
   CATEGORY_LABELS,
   PRIORITY_LABELS,
@@ -41,17 +48,32 @@ interface TaskCardProps {
   now: Date;
   onPress: () => void;
   onComplete: () => void;
+  onCompleteStep: (stepId: string) => void;
   onToggleItem: (itemId: string) => void;
 }
 
-export function TaskCard({ task, items, now, onPress, onComplete, onToggleItem }: TaskCardProps) {
+export function TaskCard({
+  task,
+  items,
+  now,
+  onPress,
+  onComplete,
+  onCompleteStep,
+  onToggleItem,
+}: TaskCardProps) {
   const { theme } = useTheme();
   const c = theme.colors;
   const overdue = isTaskOverdue(task, now);
   const priority = priorityTone(theme, task.priority);
   const category = categoryTone(theme, task.category);
   const CategoryIcon = CATEGORY_ICONS[task.category];
-  const dueDate = parseDate(task.dueAt);
+  const steps = getTaskSteps(task);
+  const isRoutine = steps.length > 0;
+  const currentStepIndex = nextIncompleteStepIndex(task);
+  const dueInfo = getNextActionDue(task);
+  const dueDate = dueInfo.due;
+  const effectiveDueAt = dueDate ? dueDate.toISOString() : null;
+  const dueDateText = formatDueLabel(effectiveDueAt, now);
   const snoozedDate = parseDate(task.snoozedUntil);
   const snoozed = snoozedDate !== null && snoozedDate.getTime() > now.getTime();
   const orderedItems = [...items].sort((a, b) => a.position - b.position);
@@ -59,6 +81,18 @@ export function TaskCard({ task, items, now, onPress, onComplete, onToggleItem }
   const total = orderedItems.length;
   const visibleItems = orderedItems.slice(0, 3);
   const progress = total > 0 ? doneCount / total : 0;
+  const leadLabel =
+    dueDate !== null && !isRoutine && task.category !== 'birthdays' && task.remindBeforeMinutes > 0
+      ? describeLeadMinutes(task.remindBeforeMinutes)
+      : null;
+
+  const stepDueAt = (index: number): Date | null => {
+    if (index <= 0) return parseDate(task.dueAt);
+    const previous = steps[index - 1];
+    const completed = parseDate(previous?.completedAt);
+    if (!previous || !completed) return null;
+    return new Date(completed.getTime() + Math.max(0, previous.waitMinutes) * MS_MINUTE);
+  };
 
   return (
     <View
@@ -73,24 +107,37 @@ export function TaskCard({ task, items, now, onPress, onComplete, onToggleItem }
       testID={`task-card-${task.id}`}
     >
       <View style={styles.topRow}>
-        <Pressable
-          accessibilityRole="checkbox"
-          accessibilityState={{ checked: false }}
-          accessibilityLabel={`Complete ${task.title}`}
-          onPress={onComplete}
-          hitSlop={10}
-          style={({ pressed }) => [
-            styles.completeButton,
-            {
-              borderColor: priority.fg,
-              backgroundColor: pressed ? priority.fg : 'transparent',
-              opacity: pressed ? 0.85 : 1,
-            },
-          ]}
-          testID={`task-complete-${task.id}`}
-        >
-          <Check size={15} color={priority.fg} strokeWidth={3} style={{ opacity: 0 }} />
-        </Pressable>
+        {isRoutine ? (
+          <View
+            accessibilityLabel={`Complete all routine steps to finish ${task.title}`}
+            style={[
+              styles.completeButton,
+              { borderColor: c.borderStrong, backgroundColor: c.surfaceMuted },
+            ]}
+            testID={`task-steps-locked-${task.id}`}
+          >
+            <ListChecks size={13} color={c.textSecondary} strokeWidth={2.4} />
+          </View>
+        ) : (
+          <Pressable
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: false }}
+            accessibilityLabel={`Complete ${task.title}`}
+            onPress={onComplete}
+            hitSlop={10}
+            style={({ pressed }) => [
+              styles.completeButton,
+              {
+                borderColor: priority.fg,
+                backgroundColor: pressed ? priority.fg : 'transparent',
+                opacity: pressed ? 0.85 : 1,
+              },
+            ]}
+            testID={`task-complete-${task.id}`}
+          >
+            <Check size={15} color={priority.fg} strokeWidth={3} style={{ opacity: 0 }} />
+          </Pressable>
+        )}
 
         <Pressable
           accessibilityRole="button"
@@ -132,9 +179,31 @@ export function TaskCard({ task, items, now, onPress, onComplete, onToggleItem }
                   overdue && { fontWeight: '700' },
                 ]}
               >
-                {overdue ? `Overdue · ${formatDueLabel(task.dueAt, now)}` : formatDueLabel(task.dueAt, now)}
+                {overdue
+                  ? `Overdue · ${dueDateText}`
+                  : isRoutine && (dueInfo.stepIndex ?? 0) > 0
+                    ? `Next step · ${dueDateText}`
+                    : dueDateText}
               </Text>
             </View>
+
+            {leadLabel ? (
+              <View style={styles.metaItem}>
+                <BellRing size={14} color={c.accent} strokeWidth={2.1} />
+                <Text style={[styles.metaText, { color: c.accent, fontWeight: '600' }]}>
+                  Reminds {leadLabel}
+                </Text>
+              </View>
+            ) : null}
+
+            {(dueDate !== null || isRoutine) && (task.keepAlerting || isRoutine) && (
+              <View style={styles.metaItem}>
+                <BellRing size={14} color={c.warning} strokeWidth={2.1} />
+                <Text style={[styles.metaText, { color: c.warning, fontWeight: '600' }]}>
+                  Alerts until done
+                </Text>
+              </View>
+            )}
 
             {snoozed && snoozedDate ? (
               <View style={styles.metaItem}>
@@ -187,6 +256,92 @@ export function TaskCard({ task, items, now, onPress, onComplete, onToggleItem }
           ) : null}
         </Pressable>
       </View>
+
+      {isRoutine ? (
+        <View style={styles.stepList} testID={`routine-steps-${task.id}`}>
+          {steps.map((step, index) => {
+            const done = Boolean(step.completedAt);
+            const current = index === currentStepIndex;
+            const stepDate = stepDueAt(index);
+            const stepOverdue = current && stepDate !== null && stepDate.getTime() < now.getTime();
+            return (
+              <Pressable
+                key={step.id}
+                disabled={!current}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: done, disabled: !current }}
+                accessibilityLabel={
+                  done
+                    ? `Step ${index + 1} done: ${step.text}`
+                    : current
+                      ? `Mark step ${index + 1} done: ${step.text}`
+                      : `Step ${index + 1} locked: ${step.text}`
+                }
+                onPress={() => onCompleteStep(step.id)}
+                style={({ pressed }) => [
+                  styles.stepRow,
+                  {
+                    opacity: !done && !current ? 0.5 : pressed ? 0.7 : 1,
+                  },
+                ]}
+                testID={`step-item-${step.id}`}
+              >
+                <View
+                  style={[
+                    styles.checkBox,
+                    {
+                      borderColor: done || current ? c.accent : c.borderStrong,
+                      backgroundColor: done ? c.accent : 'transparent',
+                    },
+                  ]}
+                >
+                  {done ? (
+                    <Check size={12} color={c.onAccent} strokeWidth={3.2} />
+                  ) : current ? (
+                    <View style={[styles.stepDot, { backgroundColor: c.accent }]} />
+                  ) : null}
+                </View>
+                <View style={styles.stepBody}>
+                  <Text
+                    style={[
+                      styles.stepText,
+                      {
+                        color: done ? c.textMuted : c.text,
+                        textDecorationLine: done ? 'line-through' : 'none',
+                      },
+                    ]}
+                    numberOfLines={2}
+                  >
+                    {index + 1}. {step.text}
+                  </Text>
+                  {done && index < steps.length - 1 ? (
+                    <Text style={[styles.stepHint, { color: c.textSecondary }]}>
+                      {step.waitMinutes > 0
+                        ? `Wait ${formatWaitMinutes(step.waitMinutes)}`
+                        : 'Next step ready'}
+                    </Text>
+                  ) : null}
+                  {current && stepDate ? (
+                    <Text
+                      style={[
+                        styles.stepHint,
+                        {
+                          color: stepOverdue ? c.danger : c.textSecondary,
+                          fontWeight: stepOverdue ? '700' : '500',
+                        },
+                      ]}
+                    >
+                      {stepOverdue
+                        ? `Step overdue · ${formatDueLabel(stepDate.toISOString(), now)}`
+                        : `Step due ${formatDueLabel(stepDate.toISOString(), now)}`}
+                    </Text>
+                  ) : null}
+                </View>
+              </Pressable>
+            );
+          })}
+        </View>
+      ) : null}
 
       {visibleItems.length > 0 ? (
         <View style={styles.checklist}>
@@ -406,5 +561,36 @@ const styles = StyleSheet.create({
     gap: 5,
     marginTop: 8,
     marginLeft: 38,
+  },
+  stepList: {
+    marginTop: 10,
+    marginLeft: 38,
+    gap: 7,
+  },
+  stepRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    paddingVertical: 2,
+  },
+  stepBody: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  stepText: {
+    fontSize: 13.5,
+    lineHeight: 19,
+    fontWeight: '600',
+  },
+  stepHint: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '500',
+  },
+  stepDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
   },
 });

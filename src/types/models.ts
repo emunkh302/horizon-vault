@@ -27,6 +27,14 @@ export interface RecurrenceRule {
   anchorMonth?: number;
 }
 
+export interface TaskStep {
+  id: string;
+  text: string;
+  /** Minutes to wait after this step is done before the next step is due. */
+  waitMinutes: number;
+  completedAt: string | null;
+}
+
 export interface Task {
   id: string;
   title: string;
@@ -36,6 +44,12 @@ export interface Task {
   priority: Priority;
   category: Category;
   recurrence: RecurrenceRule;
+  /** Minutes before the due time to start early reminders. 0 means at due time. */
+  remindBeforeMinutes: number;
+  /** Repeat and escalate until the task is done; overdue alerts use the critical channel. */
+  keepAlerting: boolean;
+  /** Ordered routine steps, such as timed medicine doses. Empty for normal tasks. */
+  steps: TaskStep[];
   /** Opaque reference only. Vault text never enters a task or a notification. */
   vaultItemId: string | null;
   seriesId: string | null;
@@ -97,6 +111,12 @@ export const NAG_INTERVAL_OPTIONS: { label: string; value: number }[] = [
   { label: '4 hours', value: 240 },
 ];
 
+export interface TaskStepDraft {
+  id: string;
+  text: string;
+  waitMinutes: number;
+}
+
 export interface TaskDraft {
   title: string;
   notes: string;
@@ -104,6 +124,9 @@ export interface TaskDraft {
   priority: Priority;
   category: Category;
   recurrence: RecurrenceRule;
+  remindBeforeMinutes: number;
+  keepAlerting: boolean;
+  steps: TaskStepDraft[];
   checklist: { id: string; text: string; done: boolean }[];
   vaultItemId: string | null;
 }
@@ -153,6 +176,15 @@ export const CATEGORY_SHORT_LABELS: Record<Category, string> = {
   checklists: 'Checklists',
   vault: 'Vault',
 };
+
+export const REMIND_BEFORE_OPTIONS: { label: string; value: number }[] = [
+  { label: 'At due time', value: 0 },
+  { label: '15 min early', value: 15 },
+  { label: '1 hour early', value: 60 },
+  { label: '2 hours early', value: 120 },
+  { label: '1 day early', value: 1440 },
+  { label: '3 days early', value: 4320 },
+];
 
 export const ALL_PRIORITIES: Priority[] = ['high', 'medium', 'low'];
 

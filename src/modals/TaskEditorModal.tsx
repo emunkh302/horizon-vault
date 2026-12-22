@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import {
+  BellRing,
   CalendarDays,
   Check,
   ChevronRight,
   KeyRound,
+  ListChecks,
   Plus,
   Repeat,
   Sparkles,
@@ -20,6 +22,7 @@ import { ScreenModal } from '../components/ScreenModal';
 import { formatDueLabel } from '../core/dates';
 import { detectPriority } from '../core/priority';
 import { describeRecurrence } from '../core/recurrence';
+import { clampStepWait, defaultLeadMinutes } from '../core/taskSchedule';
 import { newId } from '../security/crypto';
 import { useApp } from '../state/AppProvider';
 import { categoryTone, priorityTone, useTheme } from '../theme';
@@ -28,6 +31,7 @@ import {
   ALL_PRIORITIES,
   CATEGORY_LABELS,
   PRIORITY_LABELS,
+  REMIND_BEFORE_OPTIONS,
   type Category,
   type Priority,
   type RecurrenceRule,
@@ -45,6 +49,12 @@ interface ChecklistDraft {
   done: boolean;
 }
 
+interface StepDraft {
+  id: string;
+  text: string;
+  waitMinutes: string;
+}
+
 const NO_RECURRENCE: RecurrenceRule = { type: 'none' };
 
 export function TaskEditorModal({ visible, taskId, onClose }: TaskEditorModalProps) {
@@ -58,10 +68,15 @@ export function TaskEditorModal({ visible, taskId, onClose }: TaskEditorModalPro
   const [priority, setPriority] = useState<Priority>('low');
   const [category, setCategory] = useState<Category>('personal');
   const [recurrence, setRecurrence] = useState<RecurrenceRule>(NO_RECURRENCE);
+  const [remindBeforeMinutes, setRemindBeforeMinutes] = useState<number>(defaultLeadMinutes('personal'));
+  const [keepAlerting, setKeepAlerting] = useState(false);
+  const [steps, setSteps] = useState<StepDraft[]>([]);
   const [checklist, setChecklist] = useState<ChecklistDraft[]>([]);
   const [vaultItemId, setVaultItemId] = useState<string | null>(null);
   const [priorityTouched, setPriorityTouched] = useState(false);
   const [categoryTouched, setCategoryTouched] = useState(false);
+  const [reminderTouched, setReminderTouched] = useState(false);
+  const [alertTouched, setAlertTouched] = useState(false);
 
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -89,9 +104,20 @@ export function TaskEditorModal({ visible, taskId, onClose }: TaskEditorModalPro
       setPriority(task.priority);
       setCategory(task.category);
       setRecurrence(task.recurrence);
+      setRemindBeforeMinutes(task.remindBeforeMinutes ?? defaultLeadMinutes(task.category));
+      setKeepAlerting(task.keepAlerting ?? task.priority === 'high');
+      setSteps(
+        (task.steps ?? []).map((step) => ({
+          id: step.id,
+          text: step.text,
+          waitMinutes: String(step.waitMinutes),
+        })),
+      );
       setVaultItemId(task.vaultItemId);
       setPriorityTouched(true);
       setCategoryTouched(true);
+      setReminderTouched(true);
+      setAlertTouched(true);
       setChecklist(
         checklistItems
           .filter((item) => item.taskId === task.id)
@@ -105,9 +131,14 @@ export function TaskEditorModal({ visible, taskId, onClose }: TaskEditorModalPro
       setPriority('low');
       setCategory('personal');
       setRecurrence(NO_RECURRENCE);
+      setRemindBeforeMinutes(defaultLeadMinutes('personal'));
+      setKeepAlerting(false);
+      setSteps([]);
       setVaultItemId(null);
       setPriorityTouched(false);
       setCategoryTouched(false);
+      setReminderTouched(false);
+      setAlertTouched(false);
       setChecklist([]);
     }
     // Initialize once per opening. While the modal is open, the form is local.
@@ -126,8 +157,14 @@ export function TaskEditorModal({ visible, taskId, onClose }: TaskEditorModalPro
     setTitle(text);
     if (error) setError(null);
     const next = detectPriority(text);
-    if (!priorityTouched) setPriority(next.priority);
-    if (!categoryTouched) setCategory(next.category);
+    if (!priorityTouched) {
+      setPriority(next.priority);
+      if (!alertTouched) setKeepAlerting(next.priority === 'high');
+    }
+    if (!categoryTouched) {
+      setCategory(next.category);
+      if (!reminderTouched) setRemindBeforeMinutes(defaultLeadMinutes(next.category));
+    }
   };
 
   const applySuggestion = () => {
@@ -135,6 +172,29 @@ export function TaskEditorModal({ visible, taskId, onClose }: TaskEditorModalPro
     setCategory(suggestion.category);
     setPriorityTouched(true);
     setCategoryTouched(true);
+    if (!alertTouched) setKeepAlerting(suggestion.priority === 'high');
+    if (!reminderTouched) setRemindBeforeMinutes(defaultLeadMinutes(suggestion.category));
+  };
+
+  const addStepRow = () => {
+    setSteps((current) => [...current, { id: newId(), text: '', waitMinutes: '15' }]);
+    setKeepAlerting(true);
+    setAlertTouched(true);
+    if (error) setError(null);
+  };
+
+  const updateStepText = (id: string, text: string) => {
+    setSteps((current) => current.map((row) => (row.id === id ? { ...row, text } : row)));
+    if (error) setError(null);
+  };
+
+  const updateStepWait = (id: string, text: string) => {
+    const digits = text.replace(/[^0-9]/g, '').slice(0, 4);
+    setSteps((current) => current.map((row) => (row.id === id ? { ...row, waitMinutes: digits } : row)));
+  };
+
+  const removeStepRow = (id: string) => {
+    setSteps((current) => current.filter((row) => row.id !== id));
   };
 
   const updateChecklistText = (id: string, text: string) => {
@@ -166,6 +226,14 @@ export function TaskEditorModal({ visible, taskId, onClose }: TaskEditorModalPro
       setError('Add a due date to use a repeat rule.');
       return;
     }
+    if (steps.length > 0 && !dueAt) {
+      setError('Add a due date and time for routine steps.');
+      return;
+    }
+    if (steps.some((row) => !row.text.trim())) {
+      setError('Add a label for each routine step.');
+      return;
+    }
     setSaving(true);
     try {
       await saveTask(
@@ -176,6 +244,13 @@ export function TaskEditorModal({ visible, taskId, onClose }: TaskEditorModalPro
           priority,
           category,
           recurrence,
+          remindBeforeMinutes,
+          keepAlerting: steps.length > 0 ? true : keepAlerting,
+          steps: steps.map((row) => ({
+            id: row.id,
+            text: row.text,
+            waitMinutes: clampStepWait(Number.parseInt(row.waitMinutes || '0', 10)),
+          })),
           checklist,
           vaultItemId,
         },
@@ -302,6 +377,7 @@ export function TaskEditorModal({ visible, taskId, onClose }: TaskEditorModalPro
                   onPress={() => {
                     setPriority(entry);
                     setPriorityTouched(true);
+                    if (!alertTouched) setKeepAlerting(entry === 'high');
                   }}
                   style={styles.flexChip}
                 />
@@ -326,6 +402,7 @@ export function TaskEditorModal({ visible, taskId, onClose }: TaskEditorModalPro
                   onPress={() => {
                     setCategory(entry);
                     setCategoryTouched(true);
+                    if (!reminderTouched) setRemindBeforeMinutes(defaultLeadMinutes(entry));
                   }}
                 />
               );
@@ -398,6 +475,171 @@ export function TaskEditorModal({ visible, taskId, onClose }: TaskEditorModalPro
               <InlineNote tone="warning">Add a due date to use this repeat rule.</InlineNote>
             </View>
           ) : null}
+        </View>
+
+        <View style={styles.sectionGap}>
+          <FieldLabel>Alerts</FieldLabel>
+          {steps.length > 0 ? (
+            <Text style={[styles.helperText, styles.noTop, { color: c.textSecondary }]}>
+              Routine steps always keep alerting until each step is marked done.
+            </Text>
+          ) : (
+            <View
+              style={[
+                styles.switchRow,
+                { backgroundColor: c.inputBg, borderColor: c.border },
+              ]}
+            >
+              <View style={[styles.switchIcon, { backgroundColor: c.accentSoft }]}>
+                <BellRing size={18} color={c.accent} strokeWidth={2.1} />
+              </View>
+              <View style={styles.switchText}>
+                <Text style={[styles.selectLabel, { color: c.text }]}>
+                  Keep alerting until done
+                </Text>
+                <Text style={[styles.selectHint, { color: c.textSecondary }]}>
+                  Needs a due date. Repeats, gets faster near the due time, and uses the siren after
+                  it is overdue.
+                </Text>
+              </View>
+              <Switch
+                testID="task-keep-alerting"
+                value={keepAlerting}
+                onValueChange={(value) => {
+                  setKeepAlerting(value);
+                  setAlertTouched(true);
+                }}
+                trackColor={{ false: c.switchTrackOff, true: c.accent }}
+                thumbColor={theme.isDark ? '#F8FAFC' : '#FFFFFF'}
+                ios_backgroundColor={c.switchTrackOff}
+                accessibilityLabel="Keep alerting until done"
+              />
+            </View>
+          )}
+
+          {category === 'birthdays' ? (
+            <Text style={[styles.helperText, { color: c.textSecondary }]}>
+              Birthdays and anniversaries remind 7 days and 1 day before, then at the due time.
+            </Text>
+          ) : steps.length > 0 ? (
+            <Text style={[styles.helperText, { color: c.textSecondary }]}>
+              Step 1 uses the due time. Later steps alert after the wait you set between them.
+            </Text>
+          ) : (
+            <>
+              <Text style={[styles.subLabel, { color: c.textSecondary }]}>EARLY REMINDER</Text>
+              <View style={styles.chipRowWrap}>
+                {REMIND_BEFORE_OPTIONS.map((option) => (
+                  <Chip
+                    key={option.value}
+                    testID={`task-remind-before-${option.value}`}
+                    label={option.label}
+                    active={remindBeforeMinutes === option.value}
+                    onPress={() => {
+                      setRemindBeforeMinutes(option.value);
+                      setReminderTouched(true);
+                    }}
+                  />
+                ))}
+              </View>
+              <Text style={[styles.helperText, { color: c.textMuted }]}>
+                Bills and rent default to 3 days early. Other tasks default to 2 hours early.
+              </Text>
+            </>
+          )}
+        </View>
+
+        <View style={styles.sectionGap}>
+          <FieldLabel
+            right={
+              steps.length > 0 ? (
+                <Text style={[styles.smallCount, { color: c.textMuted }]}>
+                  {steps.length} {steps.length === 1 ? 'step' : 'steps'}
+                </Text>
+              ) : undefined
+            }
+          >
+            Routine steps
+          </FieldLabel>
+          {steps.length === 0 ? (
+            <Text style={[styles.helperText, styles.noTop, { color: c.textMuted, marginBottom: 8 }]}>
+              Optional timed steps, such as medicine doses. Steps must be marked done in order
+              before the todo can finish.
+            </Text>
+          ) : null}
+          {steps.map((row, index) => (
+            <View
+              key={row.id}
+              style={[styles.stepCard, { backgroundColor: c.inputBg, borderColor: c.border }]}
+            >
+              <View style={styles.stepHeader}>
+                <View style={styles.stepTitleRow}>
+                  <ListChecks size={16} color={c.accent} strokeWidth={2.1} />
+                  <Text style={[styles.stepHeading, { color: c.text }]}>Step {index + 1}</Text>
+                </View>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Remove step ${index + 1}`}
+                  onPress={() => removeStepRow(row.id)}
+                  hitSlop={6}
+                  testID={`task-step-remove-${index}`}
+                  style={styles.stepRemove}
+                >
+                  <X size={17} color={c.textMuted} strokeWidth={2.2} />
+                </Pressable>
+              </View>
+              <TextInput
+                testID={`task-step-input-${index}`}
+                value={row.text}
+                onChangeText={(text) => updateStepText(row.id, text)}
+                placeholder={index === 0 ? 'e.g. Take dose 1' : `e.g. Take dose ${index + 1}`}
+                placeholderTextColor={c.textMuted}
+                selectionColor={c.accent}
+                style={[
+                  styles.checkInput,
+                  { backgroundColor: c.surface, borderColor: c.border, color: c.text },
+                ]}
+                maxLength={200}
+              />
+              {index < steps.length - 1 ? (
+                <View style={styles.stepWaitRow}>
+                  <Text style={[styles.stepWaitLabel, { color: c.textSecondary }]}>
+                    Wait after this step
+                  </Text>
+                  <TextInput
+                    testID={`task-step-wait-${index}`}
+                    value={row.waitMinutes}
+                    onChangeText={(text) => updateStepWait(row.id, text)}
+                    keyboardType="number-pad"
+                    maxLength={4}
+                    accessibilityLabel={`Wait minutes after step ${index + 1}`}
+                    style={[
+                      styles.stepWaitInput,
+                      { backgroundColor: c.surface, borderColor: c.border, color: c.text },
+                    ]}
+                  />
+                  <Text style={[styles.stepWaitLabel, { color: c.textSecondary }]}>min</Text>
+                </View>
+              ) : (
+                <Text style={[styles.stepWaitLabel, { color: c.textMuted, marginTop: 8 }]}>
+                  Last step. Marking it done finishes the todo.
+                </Text>
+              )}
+            </View>
+          ))}
+          <Pressable
+            testID="task-add-step"
+            accessibilityRole="button"
+            accessibilityLabel="Add routine step"
+            onPress={addStepRow}
+            style={({ pressed }) => [
+              styles.addRowButton,
+              { borderColor: c.borderStrong, backgroundColor: pressed ? c.accentSoft : 'transparent' },
+            ]}
+          >
+            <Plus size={17} color={c.accent} strokeWidth={2.3} />
+            <Text style={[styles.addRowText, { color: c.accent }]}>Add routine step</Text>
+          </Pressable>
         </View>
 
         <View style={styles.sectionGap}>
@@ -717,6 +959,82 @@ const styles = StyleSheet.create({
     lineHeight: 18,
     marginTop: 8,
     fontWeight: '500',
+  },
+  noTop: {
+    marginTop: 0,
+  },
+  subLabel: {
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.7,
+    marginTop: 14,
+    marginBottom: 8,
+  },
+  switchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    borderWidth: 1,
+    borderRadius: 16,
+    padding: 12,
+  },
+  switchIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  switchText: {
+    flex: 1,
+    gap: 2,
+  },
+  stepCard: {
+    borderWidth: 1,
+    borderRadius: 15,
+    padding: 11,
+    marginBottom: 8,
+  },
+  stepHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  stepTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  stepHeading: {
+    fontSize: 13.5,
+    fontWeight: '700',
+  },
+  stepRemove: {
+    width: 28,
+    height: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stepWaitRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 8,
+  },
+  stepWaitLabel: {
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
+  stepWaitInput: {
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    minWidth: 58,
+    textAlign: 'center',
+    fontSize: 14,
+    fontWeight: '700',
   },
   deleteRow: {
     flexDirection: 'row',

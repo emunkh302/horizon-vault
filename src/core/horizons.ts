@@ -1,6 +1,7 @@
 import type { Category, Priority, Task } from '../types/models';
 import { PRIORITY_RANK } from '../types/models';
 import { dayDiff, isSameDay, parseDate } from './dates';
+import { nextActionAt } from './taskSchedule';
 
 export type HorizonKey =
   | 'overdue'
@@ -73,9 +74,12 @@ export function classifyDueDate(dueAt: string | null, now: Date = new Date()): H
   return 'later';
 }
 
-export function isTaskOverdue(task: Pick<Task, 'dueAt' | 'completedAt'>, now: Date): boolean {
+export function isTaskOverdue(
+  task: Pick<Task, 'dueAt' | 'completedAt'> & { steps?: Task['steps'] },
+  now: Date,
+): boolean {
   if (task.completedAt) return false;
-  const due = parseDate(task.dueAt);
+  const due = nextActionAt(task);
   return due !== null && due.getTime() < now.getTime();
 }
 
@@ -94,8 +98,8 @@ export function compareTasks(a: Task, b: Task, now: Date): number {
   const priority = PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority];
   if (priority !== 0) return priority;
 
-  const aDue = parseDate(a.dueAt)?.getTime() ?? Number.POSITIVE_INFINITY;
-  const bDue = parseDate(b.dueAt)?.getTime() ?? Number.POSITIVE_INFINITY;
+  const aDue = nextActionAt(a)?.getTime() ?? Number.POSITIVE_INFINITY;
+  const bDue = nextActionAt(b)?.getTime() ?? Number.POSITIVE_INFINITY;
   if (aDue !== bDue) return aDue - bDue;
 
   const byTitle = a.title.localeCompare(b.title, 'en', { sensitivity: 'base' });
@@ -135,7 +139,7 @@ export function buildHorizonSections(
   for (const task of tasks) {
     if (task.completedAt) continue;
     if (!matchesFilters(task, filters)) continue;
-    const key = classifyDueDate(task.dueAt, now);
+    const key = classifyDueDate(nextActionAt(task)?.toISOString() ?? null, now);
     buckets.get(key)!.push(task);
   }
 
@@ -159,7 +163,7 @@ export function countActiveTasks(tasks: Task[], now: Date): {
     if (task.completedAt) continue;
     total += 1;
     if (task.priority === 'high') high += 1;
-    const key = classifyDueDate(task.dueAt, now);
+    const key = classifyDueDate(nextActionAt(task)?.toISOString() ?? null, now);
     if (key === 'overdue') overdue += 1;
     if (key === 'today') today += 1;
   }

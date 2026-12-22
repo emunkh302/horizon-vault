@@ -28,6 +28,9 @@ function makeSnapshot(): VaultSnapshot {
         priority: 'high',
         category: 'bills',
         recurrence: { type: 'monthly', anchorDay: 15 },
+        remindBeforeMinutes: 4320,
+        keepAlerting: true,
+        steps: [],
         vaultItemId: 'vault-1',
         seriesId: 'task-1',
         createdAt: STAMP,
@@ -145,6 +148,36 @@ describe('backup snapshot validation', () => {
     const result = validateSnapshot(snapshot);
     expect(result.tasks[0]!.vaultItemId).toBeNull();
     expect(result.vaultItems[0]!.linkedTaskId).toBeNull();
+  });
+
+  test('fills new alert fields for older backups', () => {
+    const snapshot = JSON.parse(JSON.stringify(makeSnapshot())) as { tasks: Record<string, unknown>[] };
+    delete snapshot.tasks[0]!.remindBeforeMinutes;
+    delete snapshot.tasks[0]!.keepAlerting;
+    delete snapshot.tasks[0]!.steps;
+    const result = validateSnapshot(snapshot);
+    expect(result.tasks[0]).toMatchObject({
+      remindBeforeMinutes: 4320,
+      keepAlerting: true,
+      steps: [],
+    });
+  });
+
+  test('accepts routine steps and rejects invalid step data', () => {
+    const snapshot = makeSnapshot();
+    snapshot.tasks[0]!.steps = [
+      { id: 'step-1', text: 'Take dose 1', waitMinutes: 15, completedAt: null },
+      { id: 'step-2', text: 'Take dose 2', waitMinutes: 0, completedAt: STAMP },
+    ];
+    expect(validateSnapshot(JSON.parse(JSON.stringify(snapshot))).tasks[0]!.steps).toHaveLength(2);
+
+    const badWait = JSON.parse(JSON.stringify(snapshot));
+    badWait.tasks[0].steps[0].waitMinutes = -1;
+    expect(() => validateSnapshot(badWait)).toThrow(BackupFormatError);
+
+    const duplicate = JSON.parse(JSON.stringify(snapshot));
+    duplicate.tasks[0].steps[1].id = 'step-1';
+    expect(() => validateSnapshot(duplicate)).toThrow(BackupFormatError);
   });
 
   test('accepts every supported recurrence type and custom interval', () => {

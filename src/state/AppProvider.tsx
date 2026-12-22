@@ -30,6 +30,13 @@ import type {
 } from '../types/models';
 import { DEFAULT_SETTINGS } from '../types/models';
 import { normalizeRecurrence, nextOccurrenceAfter } from '../core/recurrence';
+import {
+  clampLeadMinutes,
+  clampStepWait,
+  formatWaitMinutes,
+  getTaskSteps,
+  nextIncompleteStepIndex,
+} from '../core/taskSchedule';
 import { sanitizeSettings } from '../core/backup';
 import { IS_WEB } from '../platform';
 import { newId } from '../security/crypto';
@@ -106,6 +113,7 @@ export interface AppContextValue {
 
   saveTask(draft: TaskDraft, editingId?: string): Promise<string>;
   completeTask(taskId: string): Promise<Task | null>;
+  completeStep(taskId: string, stepId: string): Promise<Task | null>;
   snoozeTask(taskId: string, action: 'SNOOZE_1H' | 'SNOOZE_TOMORROW'): Promise<void>;
   toggleChecklistItem(itemId: string): Promise<void>;
   deleteTask(taskId: string): Promise<void>;
@@ -585,6 +593,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
         ? { ...draft.recurrence, anchorDay: undefined, anchorMonth: undefined }
         : draft.recurrence;
     const recurrence = normalizeRecurrence(recurrenceInput, dueDate);
+    const steps = draft.steps
+      .map((row) => ({
+        id: row.id,
+        text: row.text.trim(),
+        waitMinutes: clampStepWait(row.waitMinutes),
+      }))
+      .filter((row) => row.text.length > 0)
+      .map((row) => {
+        const previous = existing?.steps?.find((step) => step.id === row.id);
+        return {
+          ...row,
+          completedAt: dueChanged ? null : previous?.completedAt ?? null,
+        };
+      });
+    const remindBeforeMinutes =
+      steps.length > 0 || draft.category === 'birthdays'
+        ? 0
+        : clampLeadMinutes(draft.remindBeforeMinutes, draft.category);
 
     const nextTasks: Task[] = tasksRef.current.map((task) => ({ ...task }));
     const nextVault: VaultItem[] = vaultRef.current.map((item) => ({ ...item }));
@@ -599,6 +625,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       priority: draft.priority,
       category: draft.category,
       recurrence,
+      remindBeforeMinutes,
+      keepAlerting: steps.length > 0 ? true : draft.keepAlerting,
+      steps,
       vaultItemId: draft.vaultItemId,
       seriesId: recurrence.type === 'none' ? null : existing?.seriesId ?? existing?.id ?? id,
       createdAt: existing?.createdAt ?? nowIso,
@@ -684,12 +713,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return id;
   }
 
-  async function completeTask(taskId: string): Promise<Task | null> {
+  async function finalizeCompletion(task: Task, now: Date): Promise<Task | null> {
     const repo = requireRepo();
-    const task = tasksRef.current.find((item) => item.id === taskId && !item.completedAt);
-    if (!task) return null;
-
-    const now = new Date();
     const nowIso = now.toISOString();
     const dueDate = parseDate(task.dueAt);
     const nextDue =
@@ -722,6 +747,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
         updatedAt: nowIso,
         completedAt: null,
         snoozedUntil: null,
+        steps: getTaskSteps(task).map((step) => ({
+          ...step,
+          id: newId(),
+          completedAt: null,
+        })),
       };
       newItems = checklistRef.current
         .filter((item) => item.taskId === task.id)
@@ -784,6 +814,58 @@ export function AppProvider({ children }: { children: ReactNode }) {
       showToast('Task completed.', 'success');
     }
     return nextTask;
+  }
+
+  async function completeTask(taskId: string): Promise<Task | null> {
+    const task = tasksRef.current.find((item) => item.id === taskId && !item.completedAt);
+    if (!task) return null;
+    const steps = getTaskSteps(task);
+    const stepIndex = nextIncompleteStepIndex(task);
+    if (steps.length > 0 && stepIndex >= 0) {
+      // A routine cannot be completed in one tap. Mark its current step instead.
+      return completeStep(task.id, steps[stepIndex]!.id);
+    }
+    return finalizeCompletion(task, new Date());
+  }
+
+  async function completeStep(taskId: string, stepId: string): Promise<Task | null> {
+    const repo = requireRepo();
+    const task = tasksRef.current.find((item) => item.id === taskId && !item.completedAt);
+    if (!task) return null;
+    const steps = getTaskSteps(task);
+    const currentIndex = nextIncompleteStepIndex(task);
+    if (currentIndex < 0 || steps[currentIndex]!.id !== stepId) {
+      showToast('Finish the earlier steps first.', 'default');
+      return null;
+    }
+
+    const now = new Date();
+    const nowIso = now.toISOString();
+    const current = steps[currentIndex]!;
+    const nextSteps = steps.map((step, index) =>
+      index === currentIndex ? { ...step, completedAt: nowIso } : { ...step },
+    );
+    const updatedTask: Task = {
+      ...task,
+      steps: nextSteps,
+      updatedAt: nowIso,
+      snoozedUntil: null,
+    };
+    const remaining = nextSteps.findIndex((step) => !step.completedAt);
+    if (remaining === -1) {
+      return finalizeCompletion(updatedTask, now);
+    }
+
+    await repo.saveTask(updatedTask);
+    setTasksState(tasksRef.current.map((item) => (item.id === taskId ? updatedTask : item)));
+    syncReminders();
+    showToast(
+      current.waitMinutes > 0
+        ? `Step done. Next alert in ${formatWaitMinutes(current.waitMinutes)}.`
+        : 'Step done. Next step is due now.',
+      'success',
+    );
+    return updatedTask;
   }
 
   async function snoozeTask(
@@ -1129,6 +1211,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     lock,
     saveTask,
     completeTask,
+    completeStep,
     snoozeTask,
     toggleChecklistItem,
     deleteTask,

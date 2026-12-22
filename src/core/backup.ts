@@ -7,11 +7,18 @@ import type {
   RecurrenceUnit,
   Settings,
   Task,
+  TaskStep,
   ThemePreference,
   VaultItem,
   VaultSnapshot,
 } from '../types/models';
 import { AUTO_LOCK_OPTIONS, DEFAULT_SETTINGS, NAG_INTERVAL_OPTIONS } from '../types/models';
+import {
+  MAX_LEAD_MINUTES,
+  MAX_STEPS,
+  MAX_STEP_WAIT_MINUTES,
+  defaultLeadMinutes,
+} from './taskSchedule';
 
 export const BACKUP_FORMAT = 'horizon.encrypted-backup';
 export const BACKUP_VERSION = 1;
@@ -140,6 +147,38 @@ function parseRecurrence(value: unknown): RecurrenceRule {
   return rule;
 }
 
+function parseTaskSteps(value: unknown): TaskStep[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw new BackupFormatError('Task steps are not valid.');
+  if (value.length > MAX_STEPS) throw new BackupFormatError('Task has too many steps.');
+  const ids = new Set<string>();
+  return value.map((entry) => {
+    const raw = requireRecord(entry, 'Task step');
+    const id = requireId(raw.id, 'Task step id');
+    if (ids.has(id)) throw new BackupFormatError('Task has duplicate step ids.');
+    ids.add(id);
+    const text = requireString(raw.text, 'Task step text', 500);
+    if (text.trim().length === 0) throw new BackupFormatError('Task step text is missing.');
+    if (
+      typeof raw.waitMinutes !== 'number' ||
+      !Number.isInteger(raw.waitMinutes) ||
+      raw.waitMinutes < 0 ||
+      raw.waitMinutes > MAX_STEP_WAIT_MINUTES
+    ) {
+      throw new BackupFormatError('Task step wait is not valid.');
+    }
+    return {
+      id,
+      text,
+      waitMinutes: raw.waitMinutes,
+      completedAt:
+        raw.completedAt === undefined
+          ? null
+          : requireIsoOrNull(raw.completedAt, 'Task step completion date'),
+    };
+  });
+}
+
 function parseTask(value: unknown): Task {
   const raw = requireRecord(value, 'Task');
   if (!isOneOf(raw.priority, PRIORITIES)) throw new BackupFormatError('Task priority is not valid.');
@@ -152,6 +191,30 @@ function parseTask(value: unknown): Task {
       : requireId(raw.vaultItemId, 'Linked vault item');
   const seriesId =
     raw.seriesId === null || raw.seriesId === undefined ? null : requireId(raw.seriesId, 'Series');
+  const steps = parseTaskSteps(raw.steps);
+
+  let remindBeforeMinutes: number;
+  if (raw.remindBeforeMinutes === undefined) {
+    remindBeforeMinutes = steps.length > 0 ? 0 : defaultLeadMinutes(raw.category);
+  } else if (
+    typeof raw.remindBeforeMinutes === 'number' &&
+    Number.isInteger(raw.remindBeforeMinutes) &&
+    raw.remindBeforeMinutes >= 0 &&
+    raw.remindBeforeMinutes <= MAX_LEAD_MINUTES
+  ) {
+    remindBeforeMinutes = raw.remindBeforeMinutes;
+  } else {
+    throw new BackupFormatError('Task early reminder is not valid.');
+  }
+
+  let keepAlerting: boolean;
+  if (raw.keepAlerting === undefined) {
+    keepAlerting = raw.priority === 'high' || steps.length > 0;
+  } else if (typeof raw.keepAlerting === 'boolean') {
+    keepAlerting = raw.keepAlerting;
+  } else {
+    throw new BackupFormatError('Task alert mode is not valid.');
+  }
 
   return {
     id: requireId(raw.id, 'Task id'),
@@ -161,6 +224,9 @@ function parseTask(value: unknown): Task {
     priority: raw.priority,
     category: raw.category,
     recurrence: parseRecurrence(raw.recurrence),
+    remindBeforeMinutes,
+    keepAlerting: keepAlerting || steps.length > 0,
+    steps,
     vaultItemId,
     seriesId,
     createdAt: requireIso(raw.createdAt, 'Task creation date'),
