@@ -2,7 +2,15 @@
 
 Horizon is a local-first, zero-knowledge reminder and password vault for iOS, Android, and a browser preview. It keeps tasks, checklists, and passwords encrypted on the device behind a master PIN or biometrics. It has no accounts, cloud sync, analytics, crash reporting, or remote API calls.
 
+**Live web preview:** https://emunkh302.github.io/horizon-vault/
+
 **Stack:** React Native 0.88 / Expo SDK 58, React 19, TypeScript (strict), `expo-sqlite`, `expo-secure-store`, `expo-local-authentication`, `expo-notifications`, `expo-crypto`, `@noble/hashes`, `lucide-react-native`, and a small state-based tab shell (no navigation library).
+
+## Live GitHub Pages preview
+
+Every push to `main` runs `.github/workflows/deploy-pages.yml`. The workflow installs dependencies, checks types, runs the tests, exports the static web build to `dist-web`, and deploys it to GitHub Pages. The web base path is `/horizon-vault`, set by `experiments.baseUrl` in `app.json`.
+
+The live page is a browser preview only. It keeps keys and data in memory, writes nothing to browser storage, and loses all preview data on refresh. Do not enter real secrets on the live page.
 
 ## Quick start
 

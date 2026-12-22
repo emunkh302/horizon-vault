@@ -44,6 +44,9 @@
     "updates": {
       "enabled": false
     },
+    "experiments": {
+      "baseUrl": "/horizon-vault"
+    },
     "plugins": [
       [
         "expo-secure-store",

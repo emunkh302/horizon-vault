@@ -10,7 +10,7 @@
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
     "test": "bun test",
-    "export:web": "expo export --platform web",
+    "export:web": "expo export --platform web --output-dir dist-web",
     "export:android": "expo export --platform android"
   },
   "dependencies": {
